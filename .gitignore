@@ -1,0 +1,5 @@
+# Raw k6 output is large (100s of MB per ramp run); summaries + windows.csv are committed.
+results/**/samples.json.gz
+results/**/report.html
+results/**/app.log
+__pycache__/

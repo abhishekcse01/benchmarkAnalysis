@@ -1,0 +1,190 @@
+# Local, containerised replica of the Laravel Cloud benchmark topology:
+#   k6 (own CPUs) -> edge proxy w/ gzip (own CPU) -> app (1 vCPU) -> MySQL 8.4 (own CPUs)
+# Each component is pinned to separate cores so the load generator, the
+# proxy and the database never steal CPU from the 1-vCPU app under test.
+# Core numbers assume >= 12 logical CPUs available to Docker; adjust if fewer.
+name: bench
+
+x-app-limits: &app-limits
+  cpus: "1.0"          # = Laravel Cloud pro.m-1vcpu-4gb
+  cpuset: "2"
+  mem_limit: 2g
+  restart: "no"
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: bench-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: bench
+    command: ["--max-connections=500", "--skip-log-bin"]
+    volumes:
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    cpuset: "4,5"
+    cpus: "2.0"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pbench"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # ---------- Laravel Rust ----------
+  app-rust:
+    <<: *app-limits
+    profiles: ["rust"]
+    build:
+      context: .
+      dockerfile: docker/laravel-rust/Dockerfile
+    image: bench/laravel-rust:0.1.0
+    container_name: bench-app-rust
+    depends_on:
+      mysql: { condition: service_healthy }
+    environment:   # upstream README "Custom environment variables" for Laravel Rust
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: http://proxy-rust:8080
+      DB_CONNECTION: mysql
+      DATABASE_URL: mysql://root:bench@mysql:3306/chirper_rust
+      DB_MAX_CONNECTIONS: "20"
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: warning
+    healthcheck:
+      # Laravel Rust validates the Host header against APP_URL in production,
+      # so the probe must present the public host name.
+      test: ["CMD", "curl", "-fsS", "-H", "Host: proxy-rust:8080", "http://127.0.0.1:8000/up"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+  proxy-rust:
+    profiles: ["rust"]
+    image: caddy:2-alpine
+    container_name: bench-proxy-rust
+    environment: { UPSTREAM: "app-rust:8000" }
+    volumes: ["./docker/proxy/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    cpuset: "6"
+    depends_on:
+      app-rust: { condition: service_healthy }
+    ports: ["8081:8080"]
+
+  # ---------- Laravel PHP (Octane + FrankenPHP) ----------
+  app-php:
+    <<: *app-limits
+    profiles: ["php"]
+    build:
+      context: .
+      dockerfile: docker/laravel-php/Dockerfile
+    image: bench/laravel-php:13-octane
+    container_name: bench-app-php
+    depends_on:
+      mysql: { condition: service_healthy }
+    environment:   # upstream README "Custom environment variables" for Laravel PHP
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: http://proxy-php:8080
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: chirper_php
+      DB_USERNAME: root
+      DB_PASSWORD: bench
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: warning
+      OCTANE_SERVER: frankenphp
+      OCTANE_WORKERS: "4"
+      BENCHMARK_CPU_PROFILE: "false"
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/up"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+
+  proxy-php:
+    profiles: ["php"]
+    image: caddy:2-alpine
+    container_name: bench-proxy-php
+    environment: { UPSTREAM: "app-php:8000" }
+    volumes: ["./docker/proxy/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    cpuset: "6"
+    depends_on:
+      app-php: { condition: service_healthy }
+    ports: ["8082:8080"]
+
+  # ---------- Extra experiment: Laravel PHP + OPcache JIT (same image) ----------
+  app-phpjit:
+    <<: *app-limits
+    profiles: ["phpjit"]
+    image: bench/laravel-php:13-octane
+    container_name: bench-app-phpjit
+    depends_on:
+      mysql: { condition: service_healthy }
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: http://proxy-phpjit:8080
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: chirper_php
+      DB_USERNAME: root
+      DB_PASSWORD: bench
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: warning
+      OCTANE_SERVER: frankenphp
+      OCTANE_WORKERS: "4"
+      BENCHMARK_CPU_PROFILE: "false"
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      PHP_JIT: "on"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/up"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+
+  proxy-phpjit:
+    profiles: ["phpjit"]
+    image: caddy:2-alpine
+    container_name: bench-proxy-phpjit
+    environment: { UPSTREAM: "app-phpjit:8000" }
+    volumes: ["./docker/proxy/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    cpuset: "6"
+    depends_on:
+      app-phpjit: { condition: service_healthy }
+
+  # ---------- Tooling (run on demand) ----------
+  k6:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: docker/k6/Dockerfile
+    image: bench/k6:2.3.0
+    cpuset: "8,9,10,11"
+    cpus: "4.0"
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    volumes: ["./results:/results"]
+
+  sampler:
+    profiles: ["tools"]
+    image: docker:cli
+    cpuset: "7"
+    entrypoint: ["/bin/sh", "/scripts/sample-stats.sh"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./scripts:/scripts:ro
+      - ./results:/results
+
+  analyze:
+    profiles: ["tools"]
+    build:
+      context: ./analysis
+    image: bench/analyze:latest
+    volumes:
+      - ./results:/results
+      - ./analysis:/analysis:ro

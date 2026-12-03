@@ -1,0 +1,15 @@
+# Stand-in for Laravel Cloud's edge: gzip + reverse proxy, on its own CPU,
+# so compression cost is not charged to the 1-vCPU app (same as on Cloud).
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	# Cloudflare also compresses small bodies; Caddy's default floor is 512 B.
+	encode {
+		gzip
+		minimum_length 1
+	}
+	reverse_proxy {$UPSTREAM}
+}
