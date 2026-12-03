@@ -1,0 +1,47 @@
+{
+  "ramp_seconds": 1200,
+  "framework": "rust",
+  "label": "Laravel Rust",
+  "profile": "steady",
+  "run_dir": "rust-steady-20261203T114116Z",
+  "start_epoch": 1796298086,
+  "end_epoch": 1796298387,
+  "load_start_epoch": 1796298087.1579616,
+  "headline": {
+    "window_index": 1,
+    "window_start_s": 10,
+    "rps": 50.1,
+    "failures_in_window": 0,
+    "dropped_in_window": 0,
+    "p50_ms": 3.794637,
+    "p95_ms": 6.36254,
+    "p99_ms": 12.382663
+  },
+  "totals": {
+    "ok": 14997,
+    "failed": 0,
+    "timeouts": 0,
+    "http5xx": 0,
+    "dropped": 0.0,
+    "checks_failed": 0,
+    "checks_total": 29994
+  },
+  "whole_run_success_latency_ms": {
+    "p50": 3.814621,
+    "p95": 6.3654544,
+    "p99": 14.708899240000047
+  },
+  "resources": {
+    "peak_cpu_pct": 20.45,
+    "mean_cpu_pct": 9.399864864864865,
+    "peak_mem_mib": 13.02,
+    "first_cpu_ge_95_s": null,
+    "samples": 148
+  },
+  "final_minute_median_ms": {
+    "GET /api/v1/chirps": 3.8293255000000004,
+    "GET /api/v1/chirps/{chirp}": 3.128672,
+    "GET /api/v1/chirps?page=next": 4.1099045,
+    "GET /api/v1/chirps?page=prev": 4.686703
+  }
+}

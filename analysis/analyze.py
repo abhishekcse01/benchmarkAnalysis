@@ -193,7 +193,7 @@ def analyze_run(run_dir: str) -> dict:
     peak_mem = max((s[2] for s in stats), default=None)
     mean_cpu = (sum(s[1] for s in stats) / len(stats)) if stats else None
     load_t0 = first_load or start
-    cpu95 = next((s[0] - load_t0 for s in stats if s[1] >= 95), None)
+    cpu95 = next((max(0.0, s[0] - load_t0) for s in stats if s[1] >= 95), None)
 
     # Final-minute medians per endpoint (successful requests), as quoted in the blog.
     last_t = max((t for vals in by_name_tail.values() for t, _ in vals), default=0)
@@ -204,7 +204,15 @@ def analyze_run(run_dir: str) -> dict:
             final_minute[name] = pct(tail, 50)
 
     all_ok.sort()
+    ramp_seconds = RAMP["seconds"]
+    try:
+        with open(os.path.join(run_dir, "ramp-duration.txt")) as fh:
+            d = fh.read().strip()
+        ramp_seconds = int(d[:-1]) * (60 if d.endswith("m") else 1)
+    except (OSError, ValueError):
+        pass
     summary = {
+        "ramp_seconds": ramp_seconds,
         "framework": framework, "label": LABEL.get(framework, framework),
         "profile": profile, "run_dir": os.path.basename(run_dir.rstrip("/")),
         "start_epoch": start, "end_epoch": end, "load_start_epoch": load_t0,
@@ -272,7 +280,7 @@ def style_axes(ax, title, ylabel):
     ax.tick_params(colors=TEXT2)
 
 
-def line_chart(series, key, title, ylabel, path, offered=False, log=False, ymax=None):
+def line_chart(series, key, title, ylabel, path, offered=False, log=False, ymax=None, ramp_seconds=1200):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -280,27 +288,42 @@ def line_chart(series, key, title, ylabel, path, offered=False, log=False, ymax=
     fig, ax = plt.subplots(figsize=(9, 4.2), dpi=150)
     fig.patch.set_facecolor("white")
     if offered:
-        xs = [m / 2 for m in range(0, 41)]
-        ys = [RAMP["start"] + (RAMP["end"] - RAMP["start"]) * min(x * 60, RAMP["seconds"]) / RAMP["seconds"] for x in xs]
+        mins = ramp_seconds / 60
+        xs = [mins * i / 40 for i in range(0, 41)]
+        ys = [RAMP["start"] + (RAMP["end"] - RAMP["start"]) * min(x * 60, ramp_seconds) / ramp_seconds for x in xs]
         ax.plot(xs, ys, color=TEXT2, linewidth=1.2, linestyle=(0, (4, 3)), label="Offered load")
         ax.annotate("offered load", (xs[-8], ys[-8]), color=TEXT2, fontsize=9,
                     xytext=(-60, 6), textcoords="offset points")
+    ends = []
     for fw, rows in series:
         pts = [(r["t_s"] / 60, r[key]) for r in rows if r[key] is not None]
         if not pts:
             continue
         xs, ys = zip(*pts)
         ax.plot(xs, ys, color=COLOR[fw], linewidth=2, label=LABEL[fw])
-        ax.annotate(LABEL[fw], (xs[-1], ys[-1]), color=TEXT, fontsize=9,
-                    xytext=(6, 0), textcoords="offset points", va="center")
+        ends.append((ys[-1], xs[-1], fw))
     if log:
         ax.set_yscale("log")
     if ymax:
         ax.set_ylim(0, ymax)
     else:
         ax.set_ylim(bottom=0 if not log else None)
+    # Direct end labels, nudged apart (in display space) so they never collide.
+    fig.canvas.draw()
+    placed = []
+    for y, x, fw in sorted(ends):
+        _, py = ax.transData.transform((x, y))
+        for prev in placed:
+            if py - prev < 22:
+                py = prev + 22
+        placed.append(py)
+        _, ly = ax.transData.inverted().transform((0, py))
+        dx = (ax.get_xlim()[1] - ax.get_xlim()[0]) * 0.012
+        ax.text(x + dx, ly, LABEL[fw], color=TEXT, fontsize=9, va="center", ha="left", clip_on=False)
     style_axes(ax, title, ylabel)
-    ax.legend(frameon=False, loc="upper left", labelcolor=TEXT)
+    ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.02, 1, 0.1),
+              ncol=4, labelcolor=TEXT, fontsize=9, borderaxespad=0)
+    ax.set_title(title, loc="left", color=TEXT, fontsize=12, pad=30)
     fig.tight_layout()
     fig.savefig(path, facecolor="white")
     plt.close(fig)
@@ -323,7 +346,8 @@ def report():
         rows = [(fw, summaries[(fw, profile)]) for fw in ("rust", "php", "phpjit") if (fw, profile) in summaries]
         if not rows:
             continue
-        title = ("Ramp 1 → 2,000 RPS over 20 min (best 10 s window with zero failed requests)"
+        rs = rows[0][1].get("ramp_seconds", 1200) if rows else 1200
+        title = (f"Ramp 1 → 2,000 RPS over {rs // 60} min (best 10 s window with zero failed requests)"
                  if profile == "ramp" else "Steady 50 RPS for 5 min (busiest 10 s window)")
         out += [f"## {title}", "",
                 "| Framework | RPS | p50 ms | p95 ms | p99 ms | Peak CPU (1 vCPU = 100%) | Mean CPU | Peak RAM | Window start | First CPU ≥95% | Failed req (run) | Timeouts | Dropped arrivals |",
@@ -337,9 +361,19 @@ def report():
                 f"| {'n/a' if ws is None else f'{ws // 60}m{ws % 60:02d}s'} "
                 f"| {'never' if r['first_cpu_ge_95_s'] is None else fmt(r['first_cpu_ge_95_s'] / 60, 1, ' min')} "
                 f"| {t['failed']:,} | {t['timeouts']:,} | {fmt(t['dropped'])} |")
-        if len(rows) == 2 and all(s["headline"]["rps"] for _, s in rows):
-            ratio = rows[0][1]["headline"]["rps"] / rows[1][1]["headline"]["rps"]
-            out += ["", f"**Throughput ratio (Rust / PHP): {ratio:.1f}×**"]
+        byfw = {fw: s for fw, s in rows}
+        rps = {fw: s["headline"]["rps"] for fw, s in rows if s["headline"]["rps"]}
+        if profile == "ramp" and "rust" in rps and "php" in rps:
+            out += ["", f"**Throughput ratio, Rust / PHP: {rps['rust'] / rps['php']:.1f}×**"]
+            if "phpjit" in rps:
+                out += ["", f"**JIT effect on Laravel PHP: {rps['phpjit'] / rps['php']:.2f}×. "
+                            f"Rust / PHP+JIT: {rps['rust'] / rps['phpjit']:.1f}×**"]
+        out += ["", "Whole-run latency of successful requests (all windows, not just the selected one):", "",
+                "| Framework | p50 ms | p95 ms | p99 ms | Successful | Failed |", "|---|---:|---:|---:|---:|---:|"]
+        for fw, s in rows:
+            w, t = s["whole_run_success_latency_ms"], s["totals"]
+            out.append(f"| {s['label']} | {fmt(w['p50'], 1)} | {fmt(w['p95'], 1)} | {fmt(w['p99'], 1)} "
+                       f"| {t['ok']:,} | {t['failed']:,} |")
         out.append("")
         if profile == "ramp":
             fm = [(s["label"], s["final_minute_median_ms"]) for _, s in rows]
@@ -352,7 +386,7 @@ def report():
         series = [(fw, read_windows(runs[(fw, profile)])) for fw, _ in rows]
         if profile == "ramp":
             line_chart(series, "ok_rps", "Successful requests per second during the ramp",
-                       "successful req/s (10 s windows)", os.path.join(charts, "ramp-throughput.png"), offered=True)
+                       "successful req/s (10 s windows)", os.path.join(charts, "ramp-throughput.png"), offered=True, ramp_seconds=rs)
             line_chart(series, "p95_ok_ms", "p95 latency of successful requests during the ramp (log scale)",
                        "p95 latency, ms", os.path.join(charts, "ramp-p95-latency.png"), log=True)
             line_chart(series, "cpu_pct", "App CPU during the ramp (1 vCPU = 100%)",

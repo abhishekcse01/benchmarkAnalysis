@@ -1,0 +1,47 @@
+{
+  "ramp_seconds": 300,
+  "framework": "phpjit",
+  "label": "Laravel PHP + JIT",
+  "profile": "ramp",
+  "run_dir": "phpjit-ramp-20261203T120951Z",
+  "start_epoch": 1796299805,
+  "end_epoch": 1796300111,
+  "load_start_epoch": 1796299806.2815003,
+  "headline": {
+    "window_index": 2,
+    "window_start_s": 20,
+    "rps": 80.3,
+    "failures_in_window": 0,
+    "dropped_in_window": 410.0,
+    "p50_ms": 2989.22421,
+    "p95_ms": 4485.059928899999,
+    "p99_ms": 4646.2064862199995
+  },
+  "totals": {
+    "ok": 2057,
+    "failed": 80040,
+    "timeouts": 80040,
+    "http5xx": 0,
+    "dropped": 218046.0,
+    "checks_failed": 160080,
+    "checks_total": 164194
+  },
+  "whole_run_success_latency_ms": {
+    "p50": 1173.503987,
+    "p95": 4951.6504405999995,
+    "p99": 4998.029587720001
+  },
+  "resources": {
+    "peak_cpu_pct": 100.9,
+    "mean_cpu_pct": 95.68615894039735,
+    "peak_mem_mib": 259.4,
+    "first_cpu_ge_95_s": 11.718499660491943,
+    "samples": 151
+  },
+  "final_minute_median_ms": {
+    "GET /api/v1/chirps": 4996.108431000001,
+    "GET /api/v1/chirps/{chirp}": 4992.614035,
+    "GET /api/v1/chirps?page=next": 4991.7178615,
+    "GET /api/v1/chirps?page=prev": 4992.751426
+  }
+}

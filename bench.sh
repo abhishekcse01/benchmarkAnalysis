@@ -5,6 +5,7 @@
 #   ./bench.sh <rust|php> <steady|ramp>
 #   ./bench.sh all            # steady + ramp for both frameworks, then report
 #   ./bench.sh report         # regenerate results/RESULTS.md and charts
+#   RAMP_DURATION=5m ./bench.sh rust ramp   # compressed ramp (default 20m, as in the blog)
 set -euo pipefail
 cd "$(dirname "$0")"
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows: don't rewrite /results paths
@@ -16,6 +17,8 @@ run() {
   local dir="/results/$name"
   mkdir -p "results/$name"
 
+  # Guard: only one app may hold the pinned app core at a time.
+  docker compose --profile rust --profile php --profile phpjit rm -sf app-rust app-php app-phpjit proxy-rust proxy-php proxy-phpjit >/dev/null 2>&1 || true
   echo "$(date +%H:%M:%S) ==> [$name] starting MySQL + app-$fw + proxy-$fw"
   docker compose --profile "$fw" up -d --wait mysql "app-$fw" "proxy-$fw"
   # Fresh warm-up: a handful of requests so lazy init / OPcache are hot, as on Cloud.
@@ -28,7 +31,7 @@ run() {
 
   echo "$(date +%H:%M:%S) ==> [$name] k6 $profile"
   local status=0
-  docker compose --profile tools run --rm k6 "http://proxy-$fw:8080" "$profile" "$dir" || status=$?
+  docker compose --profile tools run --rm -e RAMP_DURATION="${RAMP_DURATION:-20m}" k6 "http://proxy-$fw:8080" "$profile" "$dir" || status=$?
   docker rm -f "bench-sampler-$fw" >/dev/null
   docker compose logs --no-color "app-$fw" > "results/$name/app.log" 2>&1 || true
 

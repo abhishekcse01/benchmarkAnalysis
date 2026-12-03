@@ -16,6 +16,7 @@ printf '{}\n' > "$out/k6-config.json"
 k6 version > "$out/k6-version.txt"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$out/start-utc.txt"
 date -u +%s > "$out/start-epoch.txt"
+printf '%s\n' "${RAMP_DURATION:-20m}" > "$out/ramp-duration.txt"
 
 status=0
 K6_WEB_DASHBOARD=true K6_WEB_DASHBOARD_PORT=-1 K6_WEB_DASHBOARD_PERIOD=1s \
@@ -25,6 +26,7 @@ K6_WEB_DASHBOARD_EXPORT="$out/report.html" \
   --summary-trend-stats 'avg,min,med,max,p(50),p(90),p(95),p(99),p(99.9)' \
   --out "json=$out/samples.json.gz" \
   --env "BASE_URL=$base_url" --env "PROFILE=$profile" \
+  ${RAMP_DURATION:+--env "RAMP_DURATION=$RAMP_DURATION"} \
   /bench/benchmark.js > "$out/summary.txt" || status=$?
 
 date -u +%Y-%m-%dT%H:%M:%SZ > "$out/end-utc.txt"

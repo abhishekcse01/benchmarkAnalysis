@@ -1,0 +1,47 @@
+{
+  "ramp_seconds": 300,
+  "framework": "rust",
+  "label": "Laravel Rust",
+  "profile": "ramp",
+  "run_dir": "rust-ramp-20261203T115853Z",
+  "start_epoch": 1796299144,
+  "end_epoch": 1796299447,
+  "load_start_epoch": 1796299145.3092082,
+  "headline": {
+    "window_index": 20,
+    "window_start_s": 200,
+    "rps": 710.0,
+    "failures_in_window": 0,
+    "dropped_in_window": 6523.0,
+    "p50_ms": 2320.0809405,
+    "p95_ms": 2447.3605564000004,
+    "p99_ms": 2512.9424460500004
+  },
+  "totals": {
+    "ok": 161592,
+    "failed": 1059,
+    "timeouts": 1059,
+    "http5xx": 0,
+    "dropped": 137494.0,
+    "checks_failed": 2118,
+    "checks_total": 325302
+  },
+  "whole_run_success_latency_ms": {
+    "p50": 2269.665258,
+    "p95": 2947.5601226500003,
+    "p99": 4021.85484929
+  },
+  "resources": {
+    "peak_cpu_pct": 102.94,
+    "mean_cpu_pct": 78.37644295302013,
+    "peak_mem_mib": 175.2,
+    "first_cpu_ge_95_s": 112.69079184532166,
+    "samples": 149
+  },
+  "final_minute_median_ms": {
+    "GET /api/v1/chirps": 2388.853824,
+    "GET /api/v1/chirps/{chirp}": 1606.141986,
+    "GET /api/v1/chirps?page=next": 2389.931029,
+    "GET /api/v1/chirps?page=prev": 2388.38499
+  }
+}

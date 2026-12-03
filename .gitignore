@@ -3,3 +3,4 @@ results/**/samples.json.gz
 results/**/report.html
 results/**/app.log
 __pycache__/
+results/*.log
